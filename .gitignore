@@ -1,0 +1,27 @@
+# macOS
+.DS_Store
+
+# Xcode / XcodeGen
+mac/MacSync.xcodeproj/
+mac/MacSync.xcworkspace/
+*.xcuserdata/
+*.xcuserstate/
+DerivedData/
+.build/
+
+# Swift Package Manager working dir
+.swiftpm/
+Package.resolved
+
+# Android / Gradle
+android/AndroidSync/.gradle/
+android/AndroidSync/.idea/
+android/AndroidSync/local.properties
+android/AndroidSync/**/build/
+android/AndroidSync/captures/
+android/AndroidSync/*.iml
+android/AndroidSync/.cxx/
+
+# Build / logs
+*.log
+build/

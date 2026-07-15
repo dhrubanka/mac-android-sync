@@ -1,0 +1,123 @@
+// mac-android-sync — protocol schema (SPEC ONLY)
+//
+// NOTE: v1 wire format is JSON (length-prefixed envelope), NOT protobuf.
+// This .proto file documents the message shapes so any future move to
+// protobuf generation has a single source of truth. See docs/PROTOCOL.md.
+
+syntax = "proto3";
+package masync.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Envelope wraps every message on the wire.
+message Envelope {
+  uint32 v        = 1;          // protocol version (1)
+  string type     = 2;          // message type name, e.g. "PairingHello"
+  string deviceId = 3;          // sender UUIDv7 hex (no dashes)
+  uint64 seq      = 4;          // per-sender monotonic; replay protection
+  uint64 inReplyTo = 5;         // optional seq of message this replies to
+  // payload is one of the messages below depending on `type`.
+  oneof payload {
+    Ping                 ping                  = 100;
+    Pong                 pong                  = 101;
+    PairingHello         pairing_hello         = 102;
+    PairingChallenge     pairing_challenge     = 103;
+    PairingConfirm       pairing_confirm       = 104;
+    PairingDone          pairing_done          = 105;
+    Unpair               unpair                = 106;
+    ClipboardSync        clipboard_sync        = 110;
+    FileOffer            file_offer            = 120;
+    FileAccept           file_accept           = 121;
+    FileChunk            file_chunk            = 122;
+    FileAck              file_ack              = 123;
+    FileDone             file_done             = 124;
+    UrlOpen              url_open              = 130;
+    BufferAppend         buffer_append         = 140;
+    NotificationMirror   notification_mirror   = 150;
+    NotificationAction   notification_action   = 151;
+    SmsList              sms_list              = 160;
+    SmsListResult        sms_list_result       = 161;
+    SmsReply             sms_reply             = 162;
+    CallEvent            call_event            = 170;
+    CallAction           call_action           = 171;
+    Error                error                 = 199;
+  }
+}
+
+message Ping  { google.protobuf.Timestamp ts = 1; }
+message Pong  { google.protobuf.Timestamp ts = 1; int32 rtt_ms = 2; }
+
+message PairingHello    { string device_id = 1; string pub_key_b64 = 2; string nonce = 3; }
+message PairingChallenge{ string device_id = 1; string pub_key_b64 = 2; string pin_tag_b64 = 3; string nonce = 4; }
+message PairingConfirm  { string sig_b64 = 1; string cert_pem = 2; repeated string features = 3; }
+message PairingDone     { string cert_pem = 1; bool ok = 2; string reason = 3; repeated string features = 4; }
+message Unpair          {}
+
+message ClipboardSync {
+  string origin_device_id = 1;
+  uint64 change_count     = 2;
+  google.protobuf.Timestamp ts = 3;
+  oneof kind {
+    string text           = 10;
+    bytes  image          = 11;
+    FileRef file_ref      = 12;
+  }
+}
+
+message FileRef { string name = 1; string mime = 2; int64 size_bytes = 3; }
+
+message FileOffer {
+  string file_id   = 1;
+  string name       = 2;
+  string mime       = 3;
+  int64  size_bytes = 4;
+  int32  chunk_size = 5;
+  int32  total_chunks = 6;
+  google.protobuf.Timestamp ts = 7;
+}
+
+message FileAccept { string file_id = 1; bool accept = 2; string reason = 3; }
+message FileChunk  { string file_id = 1; int32 chunk_index = 2; int64 offset = 3; bytes data = 4; }
+message FileAck    { string file_id = 1; int32 chunk_index = 2; }
+message FileDone    { string file_id = 1; string sha256_b64 = 2; bool ok = 3; }
+
+message UrlOpen { string url = 1; google.protobuf.Timestamp ts = 2; }
+
+message BufferEntry {
+  string id           = 1;
+  string kind         = 2;          // "text" | "image" | "fileRef"
+  string text         = 3;
+  bytes  image        = 4;
+  FileRef file_ref    = 5;
+  string origin_device_id = 6;
+  google.protobuf.Timestamp ts = 7;
+}
+message BufferAppend { BufferEntry entry = 1; google.protobuf.Timestamp ts = 2; }
+
+message NotificationMirror {
+  string notif_id      = 1;
+  string app           = 2;
+  string title         = 3;
+  string text          = 4;
+  repeated string actions = 5;
+  bool reply_supported = 6;
+  google.protobuf.Timestamp ts = 7;
+}
+
+message NotificationAction {
+  string notif_id = 1;
+  string action   = 2;  // "dismiss" | "reply"
+  string reply_text = 3;
+}
+
+message SmsList {}
+message SmsListResult {
+  message Thread { string id = 1; string peer = 2; string last_body = 3; google.protobuf.Timestamp ts = 4; }
+  repeated Thread threads = 1;
+}
+message SmsReply { string thread_id = 1; string body = 2; }
+
+message CallEvent   { string call_id = 1; string kind = 2; string number = 3; google.protobuf.Timestamp ts = 4; }
+message CallAction  { string call_id = 1; string action = 2; }  // "decline" | "answer"
+
+message Error { string code = 1; string msg = 2; uint64 ref_seq = 3; }
