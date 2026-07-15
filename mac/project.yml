@@ -25,6 +25,9 @@ targets:
       - path: MacSync/SupportingFiles
     resources:
       - path: MacSync/Assets.xcassets
+    dependencies:
+      - sdk: QuickLook.framework
+      - sdk: QuickLookThumbnailing.framework
     info:
       path: MacSync/SupportingFiles/Info.plist
       properties:

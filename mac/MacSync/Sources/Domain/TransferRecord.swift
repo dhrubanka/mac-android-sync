@@ -12,4 +12,5 @@ struct TransferRecord: Identifiable, Hashable {
     let ts: Date
     var peerName: String?
     var error: String?
+    var localPath: String?
 }

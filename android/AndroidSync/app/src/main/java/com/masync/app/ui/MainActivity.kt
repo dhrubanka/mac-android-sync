@@ -280,12 +280,68 @@ class MainActivity : ComponentActivity() {
         Spacer(Modifier.height(4.dp))
         LazyColumn {
             items(transfers) { t ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(t.state, style = MaterialTheme.typography.labelSmall,
-                         color = when(t.state) { "done" -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.outline })
+                TransferRow(t)
+            }
+        }
+    }
+
+    @Composable
+    private fun TransferRow(t: Transfer) {
+        val canOpen = t.state == "done" && t.localPath != null
+        val icon = transferIcon(t)
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
+                 tint = when(t.state) { "done" -> MaterialTheme.colorScheme.primary; "failed" -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.outline })
+            Spacer(Modifier.width(8.dp))
+            Text(t.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(t.state, style = MaterialTheme.typography.labelSmall,
+                 color = when(t.state) { "done" -> MaterialTheme.colorScheme.primary; "failed" -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.outline })
+            if (canOpen) {
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = { openTransfer(t) }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = "Open file", modifier = Modifier.size(16.dp))
                 }
             }
+        }
+    }
+
+    private fun openTransfer(t: Transfer) {
+        val path = t.localPath ?: return
+        try {
+            val uri = if (path.startsWith("content://")) {
+                android.net.Uri.parse(path)
+            } else {
+                androidx.core.content.FileProvider.getUriForFile(
+                    this, "com.masync.app.fileprovider", java.io.File(path))
+            }
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, getMimeFromName(t.name))
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            android.util.Log.e("masync", "Failed to open file", e)
+        }
+    }
+
+    private fun getMimeFromName(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+
+    private fun transferIcon(t: Transfer): androidx.compose.ui.graphics.vector.ImageVector {
+        val ext = t.name.substringAfterLast('.', "").lowercase()
+        return when {
+            t.kind == "clipboard" -> Icons.Filled.ContentPaste
+            listOf("jpg","jpeg","png","gif","webp","bmp").contains(ext) -> Icons.Filled.Image
+            listOf("mp4","mov","avi","mkv").contains(ext) -> Icons.Filled.VideoFile
+            listOf("mp3","aac","wav","flac").contains(ext) -> Icons.Filled.AudioFile
+            listOf("pdf").contains(ext) -> Icons.Filled.PictureAsPdf
+            else -> Icons.Filled.InsertDriveFile
         }
     }
 }

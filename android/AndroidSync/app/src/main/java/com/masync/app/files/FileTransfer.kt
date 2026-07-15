@@ -3,7 +3,9 @@ package com.masync.app.files
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
+import android.util.Log
 import com.masync.app.MasyncApp
 import com.masync.app.codec.Envelope
 import com.masync.app.codec.Payload
@@ -15,7 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.UUID
 
 object FileTransfer {
@@ -26,11 +27,24 @@ object FileTransfer {
 
     private data class OutboundState(val uri: Uri, val offer: Envelope, val totalChunks: Int)
 
+    private fun queryDisplayName(cr: ContentResolver, uri: Uri): String? {
+        return try {
+            cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            }
+        } catch (e: Exception) { null }
+    }
+
     fun send(uri: Uri, mimeOverride: String? = null, displayName: String? = null) {
         scope.launch {
             val cr = MasyncApp.instance.contentResolver
             val size = try { cr.openFileDescriptor(uri, "r")?.statSize ?: 0 } catch (e: Exception) { 0L }
-            val name = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: UUID.randomUUID().toString()
+            val name = displayName ?: queryDisplayName(cr, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.contains('.') }
+                ?: UUID.randomUUID().toString()
             var mime = mimeOverride ?: cr.getType(uri)
             if (mime == null) {
                 val ext = name.substringAfterLast('.', "").lowercase()
@@ -101,12 +115,43 @@ object FileTransfer {
     private fun assemble(id: String, offerEnv: Envelope) {
         scope.launch {
             val pieces = inbound[id] ?: return@launch
-            val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), offerEnv.payload.name ?: id)
-            FileOutputStream(dl).use { out -> pieces.forEach { out.write(it!!) } }
-            val md = MessageDigest.getInstance("SHA-256").let { it.update(dl.readBytes()); it.digest() }
-            val shaB64 = Base64.encodeToString(md, Base64.NO_WRAP)
-            val p = Payload(fileId = id, ok = true, sha256B64 = shaB64)
+            val name = offerEnv.payload.name ?: id
+            val mime = offerEnv.payload.mime ?: "application/octet-stream"
+            val cr = MasyncApp.instance.contentResolver
+
+            var saved = false
+            var localUri: String? = null
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        cr.openOutputStream(uri)?.use { out ->
+                            pieces.forEach { out.write(it!!) }
+                        }
+                        saved = true
+                        localUri = uri.toString()
+                    }
+                } else {
+                    val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    val dl = File(dlDir, name)
+                    FileOutputStream(dl).use { out -> pieces.forEach { out.write(it!!) } }
+                    saved = true
+                    localUri = dl.absolutePath
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("masync", "File save failed", e)
+            }
+
+            val p = Payload(fileId = id, ok = saved, sha256B64 = "")
             DeviceRouter.send(Envelope.make(Envelope.FILE_DONE, MasyncApp.identity.deviceId, payload = p))
+            DeviceRouter.transfers.value = DeviceRouter.transfers.value.map {
+                if (it.id == id) it.copy(state = if (saved) "done" else "failed", localPath = localUri) else it
+            }
             inbound.remove(id)
         }
     }

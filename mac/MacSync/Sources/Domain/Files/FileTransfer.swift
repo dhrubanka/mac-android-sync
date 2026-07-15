@@ -61,7 +61,17 @@ final class FileTransfer {
                        (DeviceManager.shared.settings.autoAcceptImages || !(env.payload.mime ?? "").hasPrefix("image/"))
         // Pick destination path
         let folder = URL(fileURLWithPath: DeviceManager.shared.settings.downloadFolder)
-        let dest = folder.appendingPathComponent(env.payload.name ?? UUID().uuidString)
+        let rawName = env.payload.name ?? UUID().uuidString
+        // Sanitize: strip any path separators to avoid directory traversal
+        let safeName = rawName.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "_")
+        var dest = folder.appendingPathComponent(safeName)
+        // If the filename has no extension but we have a MIME type, append one
+        if dest.pathExtension.isEmpty, let mime = env.payload.mime,
+           let utType = UTType(mimeType: mime),
+           let ext = utType.preferredFilenameExtension {
+            let fixed = (safeName as NSString).appendingPathExtension(ext) ?? safeName
+            dest = folder.appendingPathComponent(fixed)
+        }
         inbound[fileId] = Inbound(offer: env, dest: dest, chunks: [:], totalChunks: total, sizeBytes: size)
         var p = Envelope.Payload()
         p.fileId = fileId
@@ -139,6 +149,7 @@ final class FileTransfer {
                     if let rec = DeviceManager.shared.transfers.firstIndex(where: { $0.id == id }) {
                         DeviceManager.shared.transfers[rec].bytesDone = Int64(out.count)
                         DeviceManager.shared.transfers[rec].state = .done
+                        DeviceManager.shared.transfers[rec].localPath = dest.path
                     }
                 }
             } catch {

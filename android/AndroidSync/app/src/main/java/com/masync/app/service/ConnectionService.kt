@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import com.masync.app.MasyncApp
 import com.masync.app.Session
 import com.masync.app.R
+import com.masync.app.codec.Envelope
 import com.masync.app.discovery.NsdDiscover
 import com.masync.app.security.SecureChannel
 import kotlinx.coroutines.CoroutineScope
@@ -24,8 +25,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
@@ -49,12 +52,17 @@ class ConnectionService : Service() {
     enum class Phase { DISCONNECTED, SEARCHING, CONNECTING, CONNECTED, PAIRED }
 
     val phase = MutableStateFlow(Phase.DISCONNECTED)
+    private val foundService = MutableStateFlow<Pair<String, Int>?>(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var nsd: NsdDiscover? = null
     private var loopJob: Job? = null
+    private var pingJob: Job? = null
     private var multicastLock: MulticastLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+
+    private val heartbeatIntervalMs = 15_000L
+    private val heartbeatTimeoutMs = 45_000L
 
     override fun onCreate() {
         super.onCreate()
@@ -89,55 +97,41 @@ class ConnectionService : Service() {
 
     private fun discoveryAndConnect() {
         loopJob?.cancel()
+        pingJob?.cancel()
         loopJob = scope.launch {
-            // 1. If we have a stored paired host, try that first (auto-reconnect).
-            val storedHost = PairingStore.pairedMacHost
-            val storedPort = PairingStore.pairedMacPort
-            if (storedHost != null) {
-                phase.value = Phase.CONNECTING
-                connectionState.value = "Reconnecting to $storedHost…"
-                Log.i(TAG, "Auto-reconnecting to stored host: $storedHost:$storedPort")
-                try {
-                    connectOnce(storedHost, storedPort)
-                    return@launch
-                } catch (e: Exception) {
-                    Log.w(TAG, "Auto-reconnect to $storedHost failed: $e — falling back to mDNS")
-                }
-            }
+            while (isActive) {
+                val target = manualHost?.let { it to manualPort }
+                    ?: PairingStore.pairedMacHost?.let { it to PairingStore.pairedMacPort }
+                    ?: foundService.value
 
-            // 2. Fall back to mDNS discovery.
-            phase.value = Phase.SEARCHING
-            connectionState.value = "Searching for Mac…"
-            Log.i(TAG, "Starting mDNS discovery for _masync._tcp")
-            val discover = NsdDiscover(this@ConnectionService).also { nsd = it }
-            val found = MutableStateFlow<Pair<String, Int>?>(null)
-            discover.browse { name, host, port ->
-                Log.i(TAG, "mDNS found: $name at $host:$port")
-                connectionState.value = "Found Mac: $name"
-                found.value = host to port
-            }
-
-            var attempts = 0
-            while (true) {
-                val target = manualHost?.let { it to manualPort } ?: found.value
                 if (target != null) {
                     phase.value = Phase.CONNECTING
-                    connectionState.value = "Connecting to ${target.first}:${target.second}"
+                    connectionState.value = "Connecting to ${target.first}:${target.second}…"
                     try {
                         connectOnce(target.first, target.second)
-                        return@launch
                     } catch (e: Exception) {
-                        Log.e(TAG, "Connection failed: $e")
-                        connectionState.value = "Connection failed: ${e.message}"
-                        phase.value = Phase.SEARCHING
+                        Log.e(TAG, "Connection lost: $e")
+                        connectionState.value = "Disconnected: ${e.message?.take(40)}"
+                        DeviceRouter.pairingState.value = "Connection lost"
                     }
-                } else {
-                    attempts++
-                    if (attempts % 5 == 0) {
-                        Log.w(TAG, "No Mac found via mDNS ($attempts retries)")
-                        connectionState.value = "Searching for Mac…"
+                    phase.value = Phase.DISCONNECTED
+                    MasyncApp.session.value = null
+                    delay(3000)
+                    continue
+                }
+
+                if (nsd == null) {
+                    phase.value = Phase.SEARCHING
+                    connectionState.value = "Searching for Mac…"
+                    Log.i(TAG, "Starting mDNS discovery for _masync._tcp")
+                    val discover = NsdDiscover(this@ConnectionService).also { nsd = it }
+                    discover.browse { name, host, port ->
+                        Log.i(TAG, "mDNS found: $name at $host:$port")
+                        connectionState.value = "Found Mac: $name"
+                        foundService.value = host to port
                     }
                 }
+
                 delay(2000)
             }
         }
@@ -176,12 +170,38 @@ class ConnectionService : Service() {
             DeviceRouter.pairingState.value = "Enter PIN shown on Mac"
         }
 
+        // Reset heartbeat baseline for this session.
+        DeviceRouter.lastPongAt.set(System.currentTimeMillis())
+
+        pingJob = launch {
+            while (isActive) {
+                delay(heartbeatIntervalMs)
+                val session = MasyncApp.session.value
+                if (session == null || session.socket.isClosed) break
+                val elapsed = System.currentTimeMillis() - DeviceRouter.lastPongAt.get()
+                if (elapsed > heartbeatTimeoutMs) {
+                    Log.w(TAG, "Heartbeat timeout, closing socket")
+                    session.socket.close()
+                    break
+                }
+                try {
+                    ch.send(Envelope.make(Envelope.PING, MasyncApp.identity.deviceId))
+                    Log.d(TAG, "heartbeat ping sent")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Heartbeat ping failed: $e")
+                    session.socket.close()
+                    break
+                }
+            }
+        }
+
         inboundLoop(ch)
-        Log.i(TAG, "connectOnce: disconnected")
+        Log.i(TAG, "connectOnce: inboundLoop ended")
+        pingJob?.cancel()
+        MasyncApp.session.value?.socket?.close()
         MasyncApp.session.value = null
         phase.value = Phase.DISCONNECTED
         connectionState.value = "Disconnected"
-        Unit
     }
 
     private suspend fun inboundLoop(ch: SecureChannel) {
@@ -195,6 +215,8 @@ class ConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                MasyncApp.session.value?.socket?.close()
+                pingJob?.cancel(); loopJob?.cancel()
                 stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY
             }
             ACTION_CONNECT -> {
@@ -229,6 +251,8 @@ class ConnectionService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "ConnectionService.onDestroy")
+        MasyncApp.session.value?.socket?.close()
+        pingJob?.cancel()
         wakeLock?.release(); multicastLock?.release()
         nsd?.stop(); loopJob?.cancel(); scope.cancel()
         super.onDestroy()

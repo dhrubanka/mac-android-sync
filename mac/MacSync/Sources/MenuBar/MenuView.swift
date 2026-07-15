@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import QuickLook
+import QuickLookThumbnailing
 
 struct MenuView: View {
     @EnvironmentObject var dm: DeviceManager
@@ -156,17 +158,7 @@ struct MenuView: View {
     private var activityCard: some View {
         ScrollView { VStack(alignment: .leading, spacing: 2) {
             ForEach(dm.transfers.prefix(30)) { t in
-                HStack {
-                    Image(systemName: transferIcon(t)).foregroundStyle(transferTint(t)).font(.caption)
-                    VStack(alignment: .leading) {
-                        Text(t.name).font(.caption).lineLimit(1)
-                        Text(progressLabel(t)).font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(t.state.rawValue.capitalized).font(.caption2).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 2)
+                TransferRowView(t: t)
             }
         } }
         .frame(maxHeight: 140)
@@ -192,15 +184,6 @@ struct MenuView: View {
         if !dm.pairedPeers.isEmpty { return .green }
         return .gray
     }
-    private func transferIcon(_ t: TransferRecord) -> String {
-        switch t.kind {
-        case .clipboard: return "doc.on.clipboard"
-        case .fileIn: return "arrow.down.doc"
-        case .fileOut: return "arrow.up.doc"
-        case .url: return "link"
-        case .notif: return "bell.badge"
-        }
-    }
     private func transferTint(_ t: TransferRecord) -> Color {
         switch t.state { case .done: return .green; case .failed: return .red; case .declined: return .orange; default: return .blue }
     }
@@ -222,5 +205,93 @@ struct MenuView: View {
            let u = URL(string: s), u.scheme?.hasPrefix("http") == true {
             dm.sendURL(s)
         }
+    }
+}
+
+// MARK: Transfer row with icon + open action
+
+struct TransferRowView: View {
+    let t: TransferRecord
+    @State private var thumb: NSImage? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let img = thumb {
+                Image(nsImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 18, height: 18)
+                    .cornerRadius(3)
+            } else {
+                Image(systemName: transferIcon(t))
+                    .foregroundStyle(transferTint(t))
+                    .font(.caption)
+                    .frame(width: 18, height: 18)
+            }
+            VStack(alignment: .leading) {
+                Text(t.name).font(.caption).lineLimit(1)
+                Text(progressLabel(t)).font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(t.state.rawValue.capitalized).font(.caption2).foregroundStyle(.secondary)
+            if canOpen {
+                Button {
+                    openFile()
+                } label: {
+                    Image(systemName: "arrow.up.forward.app").font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Open file")
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 2)
+        .onAppear { generateThumbnail() }
+    }
+
+    private var canOpen: Bool {
+        t.state == .done && t.localPath != nil
+    }
+
+    private func openFile() {
+        guard let path = t.localPath else { return }
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func generateThumbnail() {
+        guard let path = t.localPath else { return }
+        let url = URL(fileURLWithPath: path)
+        let size = CGSize(width: 36, height: 36)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: scale, representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, error in
+            if let rep = rep {
+                self.thumb = rep.nsImage
+            }
+        }
+    }
+
+    private func transferIcon(_ t: TransferRecord) -> String {
+        switch t.kind {
+        case .clipboard: return "doc.on.clipboard"
+        case .fileIn: return "arrow.down.doc"
+        case .fileOut: return "arrow.up.doc"
+        case .url: return "link"
+        case .notif: return "bell.badge"
+        }
+    }
+
+    private func transferTint(_ t: TransferRecord) -> Color {
+        switch t.state { case .done: return .green; case .failed: return .red; case .declined: return .orange; default: return .blue }
+    }
+
+    private func progressLabel(_ t: TransferRecord) -> String {
+        if t.bytesTotal > 0 {
+            return String(format: "%.0f%% · %@", Double(t.bytesDone) / Double(max(t.bytesTotal, 1)) * 100,
+                          ByteCountFormatter.string(fromByteCount: t.bytesTotal, countStyle: .file))
+        }
+        return t.ts.formatted(date: .omitted, time: .shortened)
     }
 }

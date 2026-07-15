@@ -42,6 +42,7 @@ final class DeviceManager: ObservableObject {
     private var sendSeq: UInt64 = 0
     private let listener = WireListener(port: AppSettings.shared.port)
     private var discovery = Discovery()
+    private var heartbeatTimers: [String: Timer] = [:]
 
     private let clipboard = ClipboardSync()
     private let fileTransfer = FileTransfer()
@@ -83,10 +84,7 @@ final class DeviceManager: ObservableObject {
             Task { await MainActor.run { self?.handle(env) } }
         }
         ch.onClose = { [weak self] err in
-            Task { @MainActor in
-                if let err = err { Log.dbg("channel closed: \(err)") }
-                self?.channels = self?.channels.filter { $0.value !== ch } ?? [:]
-            } }
+            Task { @MainActor in self?.channelClosed(ch, err: err) } }
         ch.start()
     }
 
@@ -100,11 +98,14 @@ final class DeviceManager: ObservableObject {
             pairedPeers[idx].lastSeen = Date()
             savePeers()
             channels[peerId] = channel
+            liveChannels[peerId] = channel
+            startHeartbeat(for: peerId)
             status = "Paired & secured with \(pairedPeers[idx].name)"
             return
         }
         // Unknown peer after secure handshake — initiate PIN challenge.
         channels[peerId] = channel
+        liveChannels[peerId] = channel
         beginPairingChallenge(peerId: peerId, peerEd25519: pub)
     }
 
@@ -132,6 +133,36 @@ final class DeviceManager: ObservableObject {
         p.pubKeyB64 = DeviceIdentity.shared.publicKeyB64
         p.nonce = nonce
         sendTo(peerId, env: .make(.pairingChallenge, deviceId: DeviceIdentity.shared.deviceId, payload: p))
+    }
+
+    private func channelClosed(_ ch: SecureChannel, err: Error?) {
+        if let err = err { Log.dbg("channel closed: \(err)") }
+        let peerId = channels.first { $0.value === ch }?.key
+        channels = channels.filter { $0.value !== ch }
+        liveChannels = channels.reduce(into: [:]) { $0[$1.key] = $1.value }
+        if let peerId = peerId {
+            heartbeatTimers[peerId]?.invalidate()
+            heartbeatTimers.removeValue(forKey: peerId)
+            if pairedPeers.contains(where: { $0.deviceId == peerId }) {
+                status = "Disconnected from \(peerId.prefix(8))"
+            } else if pairingFromDeviceId == peerId {
+                status = "Pairing cancelled"
+                pairingPIN = nil
+                pairingFromDeviceId = nil
+            }
+        }
+    }
+
+    private func startHeartbeat(for peerId: String) {
+        heartbeatTimers[peerId]?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, self.channels[peerId] != nil else { return }
+                var p = Envelope.Payload(); p.ts = ISO8601DateFormatter().string(from: Date())
+                self.sendTo(peerId, env: .make(.ping, deviceId: DeviceIdentity.shared.deviceId, payload: p))
+            }
+        }
+        heartbeatTimers[peerId] = timer
     }
 
     // MARK: - Send
@@ -242,6 +273,7 @@ private func handle(_ env: Envelope) {
         st.pendingPIN = nil; st.pendingNonce = nil; st.pendingPeerEd25519 = nil
         peerStateStore[env.deviceId] = st
         pairingPIN = nil; pairingFromDeviceId = nil
+        startHeartbeat(for: env.deviceId)
         status = "Paired with \(peer.name) ✓"
 
         var p = Envelope.Payload()
@@ -253,8 +285,11 @@ private func handle(_ env: Envelope) {
 
     private func handleUnpair(_ env: Envelope) {
         pairedPeers.removeAll { $0.deviceId == env.deviceId }
+        heartbeatTimers[env.deviceId]?.invalidate()
+        heartbeatTimers.removeValue(forKey: env.deviceId)
         channels[env.deviceId]?.stop()
         channels[env.deviceId] = nil
+        liveChannels.removeValue(forKey: env.deviceId)
         KeychainStore.shared.unpin(deviceId: env.deviceId)
         savePeers()
         status = "Unpaired \(env.deviceId.prefix(8))"
@@ -265,8 +300,11 @@ private func handle(_ env: Envelope) {
         sendTo(peer.deviceId, env: .make(.unpair, deviceId: DeviceIdentity.shared.deviceId))
         // Remove locally
         pairedPeers.removeAll { $0.deviceId == peer.deviceId }
+        heartbeatTimers[peer.deviceId]?.invalidate()
+        heartbeatTimers.removeValue(forKey: peer.deviceId)
         channels[peer.deviceId]?.stop()
         channels[peer.deviceId] = nil
+        liveChannels.removeValue(forKey: peer.deviceId)
         KeychainStore.shared.unpin(deviceId: peer.deviceId)
         savePeers()
         status = "Unpaired \(peer.name)"

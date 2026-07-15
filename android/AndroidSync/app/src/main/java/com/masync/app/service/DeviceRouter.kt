@@ -25,6 +25,7 @@ object DeviceRouter {
     val pendingPairingPIN = MutableStateFlow<String?>(null)
     val pairingState = MutableStateFlow("Idle")
     val transfers = MutableStateFlow<List<Transfer>>(emptyList())
+    val lastPongAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
     private var challengeNonce: String? = null
     private var challengeMacDeviceId: String? = null
 
@@ -59,7 +60,7 @@ object DeviceRouter {
 
         when (env.type) {
             Envelope.PING -> replyPong(env)
-            Envelope.PONG -> {}
+            Envelope.PONG -> { lastPongAt.set(System.currentTimeMillis()) }
             Envelope.PAIRING_CHALLENGE -> startPairing(env)
             Envelope.PAIRING_DONE -> finalizePairing(env)
             Envelope.UNPAIR -> handleUnpair(env)
@@ -77,6 +78,8 @@ object DeviceRouter {
     }
 
     private fun handleUnpair(env: Envelope) {
+        MasyncApp.session.value?.socket?.close()
+        MasyncApp.session.value = null
         PairingStore.clear()
         pairingState.value = "Idle"
         ConnectionService.connectionState.value = "Disconnected"
@@ -133,4 +136,5 @@ object DeviceRouter {
 
 data class Transfer(val id: String = UUID.randomUUID().toString(), val kind: String,
                     val name: String, val total: Long = 0, val done: Long = 0,
-                    val state: String = "pending", val peer: String? = null)
+                    val state: String = "pending", val peer: String? = null,
+                    val localPath: String? = null)

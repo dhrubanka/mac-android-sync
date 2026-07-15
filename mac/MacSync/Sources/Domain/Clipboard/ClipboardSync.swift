@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import UniformTypeIdentifiers
 
 /// Watches `NSPasteboard.changeCount` (polled every 500 ms — no KVO exists) and writes
 /// incoming ClipboardSync envelopes back to the system pasteboard.
@@ -52,7 +53,7 @@ final class ClipboardSync {
            FileManager.default.fileExists(atPath: url.path) {
             let attrs = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
             let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            let mime = "application/octet-stream"
+            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             p.kind = "fileRef"
             p.fileRef = FileRef(name: url.lastPathComponent, mime: mime, sizeBytes: size, uri: url.absoluteString)
             return .make(.clipboardSync, deviceId: id, payload: p)

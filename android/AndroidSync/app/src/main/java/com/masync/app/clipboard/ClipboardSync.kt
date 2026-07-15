@@ -47,10 +47,22 @@ object ClipboardSync : ClipboardManager.OnPrimaryClipChangedListener {
                 p.imageB64 = Base64.encodeToString(readUri(item.uri!!), Base64.NO_WRAP)
             } else if (item.uri != null) {
                 p.kind = "fileRef"
-                // We don't query SAF metadata eagerly — fire-and-forget ref with name from URI last segment.
+                val cr = MasyncApp.instance.contentResolver
+                var displayName: String? = null
+                var mimeType: String? = null
+                try {
+                    cr.query(item.uri!!, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                        null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0) displayName = cursor.getString(nameIdx)
+                        }
+                    }
+                } catch (e: Exception) { /* ignore */ }
+                try { mimeType = cr.getType(item.uri!!) } catch (e: Exception) { /* ignore */ }
                 p.fileRef = com.masync.app.codec.FileRef(
-                    name = item.uri?.lastPathSegment ?: UUID.randomUUID().toString(),
-                    mime = cm.primaryClipDescription?.getMimeType(0) ?: "application/octet-stream",
+                    name = displayName ?: item.uri?.lastPathSegment ?: UUID.randomUUID().toString(),
+                    mime = mimeType ?: cm.primaryClipDescription?.getMimeType(0) ?: "application/octet-stream",
                     sizeBytes = 0, uri = item.uri.toString()
                 )
             } else {
