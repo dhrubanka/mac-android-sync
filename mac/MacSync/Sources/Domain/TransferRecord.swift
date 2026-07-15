@@ -1,7 +1,7 @@
 import Foundation
 
 struct TransferRecord: Identifiable, Hashable {
-    enum Kind: String, Hashable { case clipboard, fileIn, fileOut, url, notif }
+    enum Kind: String, Hashable { case clipboard, fileIn, fileOut, url, notif, call }
     enum State: String, Hashable { case pending, inProgress, done, failed, declined }
     let id: String
     let kind: Kind

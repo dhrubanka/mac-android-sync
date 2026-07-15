@@ -1,11 +1,14 @@
 package com.masync.app.ui
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,7 +48,33 @@ class MainActivity : ComponentActivity() {
         if (uri != null) FileTransfer.send(uri)
     }
     private val permsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) requestDialerRole()
         startService(Intent(this, ConnectionService::class.java))
+    }
+    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
+        val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
+        if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) {
+            Toast.makeText(this, "MacSync is the default dialer — calls can be controlled from Mac", Toast.LENGTH_LONG).show()
+            recreate()
+        } else {
+            Toast.makeText(this, "Please select MacSync as the default phone app in Settings", Toast.LENGTH_LONG).show()
+            openDefaultAppsSettings()
+        }
+    }
+    private val screeningLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { _ ->
+        val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
+        if (roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+            Toast.makeText(this, "MacSync can now screen/decline calls", Toast.LENGTH_LONG).show()
+            recreate()
+        } else {
+            Toast.makeText(this, "Please select MacSync as Caller ID & spam app", Toast.LENGTH_LONG).show()
+            openDefaultAppsSettings()
+        }
+    }
+
+    private fun openDefaultAppsSettings() {
+        val intent = Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        if (intent.resolveActivity(packageManager) != null) startActivity(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,12 +113,68 @@ class MainActivity : ComponentActivity() {
     private fun requestPermsAndStart() {
         val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) perms.add(Manifest.permission.READ_PHONE_STATE)
+        perms.add(Manifest.permission.READ_PHONE_STATE)
+        perms.add(Manifest.permission.READ_CALL_LOG)
+        perms.add(Manifest.permission.CALL_PHONE)
+        perms.add(Manifest.permission.RECORD_AUDIO)
+        perms.add(Manifest.permission.MODIFY_AUDIO_SETTINGS)
         perms.add(Manifest.permission.READ_SMS)
         perms.add(Manifest.permission.SEND_SMS)
+        perms.add(Manifest.permission.READ_CONTACTS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) perms.add(Manifest.permission.ANSWER_PHONE_CALLS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.READ_PHONE_NUMBERS)
         val need = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (need.isNotEmpty()) permsLauncher.launch(need.toTypedArray())
-        else startService(Intent(this, ConnectionService::class.java))
+        else {
+            requestDialerRole()
+            startService(Intent(this, ConnectionService::class.java))
+        }
+    }
+
+    private fun isDialerRoleHeld(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(Context.ROLE_SERVICE) as RoleManager
+            rm.isRoleHeld(RoleManager.ROLE_DIALER)
+        } else false
+    }
+
+    private fun requestDialerRole() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
+        if (roleManager.isRoleHeld(RoleManager.ROLE_DIALER)) {
+            Toast.makeText(this, "MacSync is already the default dialer", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
+            roleLauncher.launch(intent)
+        } catch (e: Exception) {
+            android.util.Log.e("masync", "requestDialerRole failed: $e")
+            openDefaultAppsSettings()
+        }
+    }
+
+    private fun isScreeningRoleHeld(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(Context.ROLE_SERVICE) as RoleManager
+            rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+        } else false
+    }
+
+    private fun requestScreeningRole() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
+        if (roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+            Toast.makeText(this, "MacSync already screens calls", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+            screeningLauncher.launch(intent)
+        } catch (e: Exception) {
+            android.util.Log.e("masync", "requestScreeningRole failed: $e")
+            openDefaultAppsSettings()
+        }
     }
 
     @Composable
@@ -100,6 +185,8 @@ class MainActivity : ComponentActivity() {
         val hasPendingShare = pendingSendUris.isNotEmpty()
         val isPaired = PairingStore.isPaired
         val isConnected = connState.contains("Connected")
+        val isDialer by remember { mutableStateOf(isDialerRoleHeld()) }
+        val isScreening by remember { mutableStateOf(isScreeningRoleHeld()) }
 
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             // Header
@@ -115,6 +202,23 @@ class MainActivity : ComponentActivity() {
                         ConnectionService.connectionState.value = "Disconnected"
                         recreate()
                     }) { Icon(Icons.Filled.Settings, contentDescription = "Reset") }
+                }
+            }
+
+            if (!isDialer) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { requestDialerRole() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Phone, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Use MacSync as default phone app")
+                }
+            }
+            if (!isScreening) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { requestScreeningRole() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.CallEnd, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Use MacSync as caller ID & spam app")
                 }
             }
 

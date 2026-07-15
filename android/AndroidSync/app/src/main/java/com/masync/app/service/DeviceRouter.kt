@@ -1,9 +1,12 @@
 package com.masync.app.service
 
 import com.masync.app.MasyncApp
+import com.masync.app.calls.CallController
+import com.masync.app.calls.CallService
 import com.masync.app.codec.Envelope
 import com.masync.app.codec.Payload
 import com.masync.app.clipboard.ClipboardSync
+import com.masync.app.contacts.ContactsProvider
 import com.masync.app.files.FileTransfer
 import com.masync.app.notifications.NotificationFwdService
 import com.masync.app.url.UrlHandoff
@@ -33,6 +36,7 @@ object DeviceRouter {
     private val files = FileTransfer
     private val url = UrlHandoff
     private val buffer = BufferStore
+    private val contacts = ContactsProvider
 
     fun send(env: Envelope) {
         val s = MasyncApp.session.value ?: run {
@@ -73,6 +77,8 @@ object DeviceRouter {
             Envelope.FILE_ACK -> files.receiveAck(env)
             Envelope.FILE_DONE -> files.receiveDone(env)
             Envelope.NOTIF_ACTION -> NotificationFwdService.dispatch(env)
+            Envelope.CALL_ACTION -> CallController.dispatch(env)
+            Envelope.CONTACT_LIST -> contacts.lookup(env)
             else -> {}
         }
     }

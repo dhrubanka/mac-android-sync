@@ -358,7 +358,9 @@ discovery sometimes works after the phone has been awake for a while.
 | 3 | URL handoff | ✅ Working (basic) |
 | 3 | Buffer history | ⬜ Scaffold (in-memory, no persistence/search UI) |
 | 4 | Notification mirroring | ⬜ Scaffold (code present, untested) |
-| 4 | SMS reply + call decline | ⬜ Scaffold (code present, untested) |
+| 4 | SMS reply + call decline | ✅ Implemented (via InCallService / CallAction) |
+| 5 | Dial-out + contact list | ✅ Implemented (ContactList / CallAction.dial) |
+| 6 | In-call audio on Mac | ✅ Implemented (secondary TCP socket + AVAudioEngine, experimental) |
 
 ---
 

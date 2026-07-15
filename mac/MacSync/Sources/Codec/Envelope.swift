@@ -22,6 +22,7 @@ struct Envelope: Codable {
         case notificationMirror = "NotificationMirror", notificationAction = "NotificationAction"
         case smsList = "SmsList", smsListResult = "SmsListResult", smsReply = "SmsReply"
         case callEvent = "CallEvent", callAction = "CallAction"
+        case contactList = "ContactList", contactListResult = "ContactListResult"
         case error = "Error"
     }
 
@@ -69,12 +70,19 @@ struct Envelope: Codable {
         var replySupported: Bool?
         var action: String?
         var replyText: String?
-        // sms / call
+        // sms / call / contacts
         var threads: [SmsThread]?
         var threadId: String?
         var body: String?
         var callId: String?
         var number: String?
+        var contactName: String?
+        var muted: Bool?
+        // contacts
+        var contacts: [ContactEntry]?
+        var query: String?
+        // audio handoff
+        var audioPort: Int?
         // error
         var code: String?
         var msg: String?
@@ -87,7 +95,8 @@ struct Envelope: Codable {
             case url
             case entry
             case notifId, app, title, actions, replySupported, action, replyText
-            case threads, threadId, body, callId, number
+            case threads, threadId, body, callId, number, contactName, muted, contacts, query
+            case audioPort
             case code, msg, refSeq
         }
 
@@ -136,6 +145,11 @@ struct Envelope: Codable {
             body = try c.decodeIfPresent(String.self, forKey: .body)
             callId = try c.decodeIfPresent(String.self, forKey: .callId)
             number = try c.decodeIfPresent(String.self, forKey: .number)
+            contactName = try c.decodeIfPresent(String.self, forKey: .contactName)
+            muted = try c.decodeIfPresent(Bool.self, forKey: .muted)
+            contacts = try c.decodeIfPresent([ContactEntry].self, forKey: .contacts)
+            query = try c.decodeIfPresent(String.self, forKey: .query)
+            audioPort = try c.decodeIfPresent(Int.self, forKey: .audioPort)
             code = try c.decodeIfPresent(String.self, forKey: .code)
             msg = try c.decodeIfPresent(String.self, forKey: .msg)
             refSeq = try c.decodeIfPresent(UInt64.self, forKey: .refSeq)
@@ -183,6 +197,11 @@ struct Envelope: Codable {
             try c.encodeIfPresent(body, forKey: .body)
             try c.encodeIfPresent(callId, forKey: .callId)
             try c.encodeIfPresent(number, forKey: .number)
+            try c.encodeIfPresent(contactName, forKey: .contactName)
+            try c.encodeIfPresent(muted, forKey: .muted)
+            try c.encodeIfPresent(contacts, forKey: .contacts)
+            try c.encodeIfPresent(query, forKey: .query)
+            try c.encodeIfPresent(audioPort, forKey: .audioPort)
             try c.encodeIfPresent(code, forKey: .code)
             try c.encodeIfPresent(msg, forKey: .msg)
             try c.encodeIfPresent(refSeq, forKey: .refSeq)
@@ -216,6 +235,12 @@ struct SmsThread: Codable, Identifiable, Equatable {
     var peer: String
     var lastBody: String
     var ts: String
+}
+
+struct ContactEntry: Codable, Identifiable, Equatable, Hashable {
+    var id: String
+    var name: String
+    var number: String
 }
 
 enum Wire {

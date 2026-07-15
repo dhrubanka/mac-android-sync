@@ -30,7 +30,8 @@ data class Envelope(
         const val URL_OPEN = "UrlOpen"; const val BUFFER_APPEND = "BufferAppend"
         const val NOTIF_MIRROR = "NotificationMirror"; const val NOTIF_ACTION = "NotificationAction"
         const val SMS_LIST = "SmsList"; const val SMS_LIST_RESULT = "SmsListResult"; const val SMS_REPLY = "SmsReply"
-        const val CALL_EVENT = "CallEvent"; const val CALL_ACTION = "CallAction"; const val ERROR = "Error"
+        const val CALL_EVENT = "CallEvent"; const val CALL_ACTION = "CallAction"
+        const val CONTACT_LIST = "ContactList"; const val CONTACT_LIST_RESULT = "ContactListResult"; const val ERROR = "Error"
     }
 }
 
@@ -48,6 +49,9 @@ data class BufferEntry(
 
 @Serializable
 data class SmsThread(val id: String, val peer: String, val lastBody: String, val ts: String)
+
+@Serializable
+data class ContactEntry(val id: String, val name: String, val number: String)
 
 @Serializable
 data class Payload(
@@ -92,6 +96,11 @@ data class Payload(
     var body: String? = null,
     var callId: String? = null,
     var number: String? = null,
+    var contactName: String? = null,
+    var muted: Boolean? = null,
+    var contacts: List<ContactEntry>? = null,
+    var query: String? = null,
+    var audioPort: Int? = null,
     var code: String? = null,
     var msg: String? = null,
     var refSeq: ULong? = null,

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 final class MenuBarCoordinator: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private var popover: NSPopover?
+    private let callNotification = CallNotificationWindowController()
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

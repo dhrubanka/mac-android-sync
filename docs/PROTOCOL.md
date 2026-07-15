@@ -107,8 +107,10 @@ the derived keys differ and every packet fails with `AEADBadTagException` /
 | `SmsList` | M→A | — |
 | `SmsListResult` | A→M | `threads: [SmsThread]` |
 | `SmsReply` | M→A | `threadId`, `body` |
-| `CallEvent` | A→M | `callId`, `kind` (incoming/ended), `number` |
-| `CallAction` | M→A | `callId`, `action` (decline/answer) |
+| `CallEvent` | A→M | `callId`, `kind` (incoming/dialing/ringing/connected/held/disconnected), `number`, `contactName`, `muted` |
+| `CallAction` | M→A | `callId`, `action` (answer/decline/end/hold/unhold/mute/unmute/dial), `number` (dial), `audioPort` (hiq/bye) |
+| `ContactList` | M→A | `query` |
+| `ContactListResult` | A→M | `contacts: [ContactEntry]` |
 | `Error` | both | `code`, `msg`, `refSeq?` |
 
 ## Pairing Flow
@@ -154,6 +156,6 @@ Negotiated via `HandshakeHello.features` and `PairingConfirm.features`:
 |-----|---------|
 | `notif` | Remote can send `NotificationMirror` |
 | `sms` | Remote can request `SmsList` / send `SmsReply` |
-| `call` | Remote can send `CallAction` |
+| `call` | Remote can send `CallAction`, receive `CallEvent`, and request `ContactList` |
 | `buffer` | Remote can send `BufferAppend` |
 | `binary` | Future: inline binary chunk frames (v2) |

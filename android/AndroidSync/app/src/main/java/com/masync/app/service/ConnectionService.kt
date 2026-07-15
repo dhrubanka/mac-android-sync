@@ -12,8 +12,9 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.masync.app.MasyncApp
-import com.masync.app.Session
 import com.masync.app.R
+import com.masync.app.Session
+import com.masync.app.calls.CallStateMonitor
 import com.masync.app.codec.Envelope
 import com.masync.app.discovery.NsdDiscover
 import com.masync.app.security.SecureChannel
@@ -72,6 +73,7 @@ class ConnectionService : Service() {
         startForeground(NOTIF_ID, buildNotification("MacSync running"))
         acquireMulticastLock()
         acquireWakeLock()
+        CallStateMonitor.start(this)
         discoveryAndConnect()
     }
 
@@ -251,6 +253,7 @@ class ConnectionService : Service() {
 
     override fun onDestroy() {
         Log.i(TAG, "ConnectionService.onDestroy")
+        CallStateMonitor.stop(this)
         MasyncApp.session.value?.socket?.close()
         pingJob?.cancel()
         wakeLock?.release(); multicastLock?.release()

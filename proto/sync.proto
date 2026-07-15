@@ -40,6 +40,8 @@ message Envelope {
     SmsReply             sms_reply             = 162;
     CallEvent            call_event            = 170;
     CallAction           call_action           = 171;
+    ContactList          contact_list          = 172;
+    ContactListResult    contact_list_result   = 173;
     Error                error                 = 199;
   }
 }
@@ -117,7 +119,24 @@ message SmsListResult {
 }
 message SmsReply { string thread_id = 1; string body = 2; }
 
-message CallEvent   { string call_id = 1; string kind = 2; string number = 3; google.protobuf.Timestamp ts = 4; }
-message CallAction  { string call_id = 1; string action = 2; }  // "decline" | "answer"
+message CallEvent   {
+  string call_id = 1;
+  string kind = 2;            // incoming | dialing | ringing | connected | held | disconnected
+  string number = 3;
+  string contact_name = 4;
+  bool muted = 5;
+  google.protobuf.Timestamp ts = 6;
+}
+message CallAction  {
+  string call_id = 1;
+  string action = 2;          // answer | decline | end | hold | unhold | mute | unmute | dial
+  string number = 3;          // for dial
+  int32 audio_port = 4;       // for hiq/bye audio handoff
+}
+message ContactList { string query = 1; }
+message ContactListResult {
+  message Entry { string id = 1; string name = 2; string number = 3; }
+  repeated Entry contacts = 1;
+}
 
 message Error { string code = 1; string msg = 2; uint64 ref_seq = 3; }

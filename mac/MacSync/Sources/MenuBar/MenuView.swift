@@ -6,6 +6,8 @@ import QuickLookThumbnailing
 struct MenuView: View {
     @EnvironmentObject var dm: DeviceManager
     @State private var copiedIP = false
+    @State private var showPhonePanel = false
+    @State private var contactQuery = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -25,6 +27,13 @@ struct MenuView: View {
                 peersCard
                 Divider()
             }
+            if dm.activeCall != nil {
+                callCard
+                Divider()
+            } else if showPhonePanel {
+                phonePanel
+                Divider()
+            }
             actionsRow
             Divider()
             if !dm.transfers.isEmpty {
@@ -33,7 +42,7 @@ struct MenuView: View {
             }
             footer
         }
-        .frame(width: 400, height: 460)
+        .frame(width: 400)
         .background(.regularMaterial)
     }
 
@@ -131,6 +140,120 @@ struct MenuView: View {
         .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
+    // MARK: Active call card
+
+    private var callCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(callCardColor.opacity(0.12)).frame(width: 44, height: 44)
+                Image(systemName: callIcon).font(.title3).foregroundStyle(callCardColor)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dm.activeCall?.contactName ?? dm.activeCall?.number ?? "Unknown")
+                    .font(.callout).lineLimit(1)
+                if (dm.activeCall?.contactName) != nil {
+                    Text(dm.activeCall?.number ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(dm.activeCall?.state.rawValue.capitalized ?? "")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer()
+            HStack(spacing: 8) {
+                if dm.activeCall?.state == .incoming || dm.activeCall?.state == .ringing {
+                    Button { dm.answerActiveCall() } label: {
+                        Image(systemName: "phone.fill").foregroundStyle(.white)
+                            .padding(8).background(Circle().fill(.green))
+                    }.buttonStyle(.plain)
+                }
+                if dm.activeCall?.state == .connected || dm.activeCall?.state == .held {
+                    Button { dm.toggleCallMute() } label: {
+                        Image(systemName: dm.activeCall?.muted == true ? "mic.slash.fill" : "mic.fill")
+                            .foregroundStyle(.white)
+                            .padding(8).background(Circle().fill(.orange))
+                    }.buttonStyle(.plain)
+                    Button { dm.toggleSpeaker() } label: {
+                        Image(systemName: dm.speakerOn ? "speaker.wave.3.fill" : "speaker.fill")
+                            .foregroundStyle(.white)
+                            .padding(8).background(Circle().fill(dm.speakerOn ? .blue : .gray))
+                    }.buttonStyle(.plain)
+                    Button { dm.toggleCallAudioHandoff() } label: {
+                        Image(systemName: dm.callAudioActive ? "headphones" : "iphone")
+                            .foregroundStyle(.white)
+                            .padding(8).background(Circle().fill(dm.callAudioActive ? .blue : .gray))
+                    }.buttonStyle(.plain)
+                }
+                Button { dm.activeCall?.state == .connected ? dm.endActiveCall() : dm.declineActiveCall() } label: {
+                    Image(systemName: "phone.down.fill").foregroundStyle(.white)
+                        .padding(8).background(Circle().fill(.red))
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    private var callCardColor: Color {
+        switch dm.activeCall?.state {
+        case .connected, .held: return .green
+        case .incoming, .ringing: return .orange
+        default: return .blue
+        }
+    }
+    private var callIcon: String {
+        switch dm.activeCall?.state {
+        case .connected, .held: return "phone.fill"
+        case .incoming, .ringing: return "phone.badge.waveform.fill"
+        default: return "phone.arrow.up.right.fill"
+        }
+    }
+
+    // MARK: Phone dial panel
+
+    private var phonePanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search contacts", text: $contactQuery)
+                    .textFieldStyle(.plain)
+                    .onChange(of: contactQuery) { q in
+                        dm.requestContacts(query: q)
+                    }
+            }
+            .padding(6)
+            .background(.secondary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            if dm.contacts.isEmpty {
+                Text("Type a number or search contacts…")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView(showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(dm.contacts) { c in
+                            Button {
+                                dm.dial(number: c.number)
+                                showPhonePanel = false
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(c.name).font(.callout).foregroundStyle(.primary)
+                                        Text(c.number).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "phone.fill.arrow.up.right").font(.caption).foregroundStyle(.tint)
+                                }
+                                .padding(.vertical, 5)
+                            }
+                            .buttonStyle(.borderless)
+                            Divider()
+                        }
+                    }
+                }
+                .frame(maxHeight: 160)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
     // MARK: Actions
 
     private var actionsRow: some View {
@@ -138,6 +261,12 @@ struct MenuView: View {
             ActionBtn("Sync Clipboard", "doc.on.clipboard") { dm.sendClipboardNow() }
             ActionBtn("Send File…", "paperplane") { pickFile() }
             ActionBtn("Send URL", "link") { pasteURL() }
+            ActionBtn(showPhonePanel ? "Hide Phone" : "Phone", "phone.fill") {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showPhonePanel.toggle()
+                    if showPhonePanel { dm.requestContacts(query: contactQuery) }
+                }
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
     }
@@ -304,6 +433,7 @@ struct TransferRowView: View {
         case .clipboard: parts.append("Clipboard")
         case .url: parts.append("URL")
         case .notif: parts.append("Notification")
+        case .call: parts.append("Call")
         }
         if t.bytesTotal > 0 {
             parts.append(ByteCountFormatter.string(fromByteCount: t.bytesTotal, countStyle: .file))
@@ -320,6 +450,7 @@ struct TransferRowView: View {
         case .clipboard: return "doc.on.clipboard"
         case .url: return "link"
         case .notif: return "bell.badge"
+        case .call: return "phone.fill"
         case .fileIn, .fileOut:
             switch ext {
             case "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "raw": return "photo"
@@ -340,6 +471,7 @@ struct TransferRowView: View {
         case .clipboard: return .indigo
         case .url: return .blue
         case .notif: return .orange
+        case .call: return .green
         case .fileIn, .fileOut:
             switch ext {
             case "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "raw": return Color(red: 0.55, green: 0.36, blue: 0.96)

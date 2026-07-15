@@ -32,6 +32,10 @@ final class DeviceManager: ObservableObject {
     @Published private(set) var pairingPIN: String?
     @Published private(set) var pairingFromDeviceId: String?
     @Published private(set) var status: String = "Idle"
+    @Published private(set) var activeCall: ActiveCall?
+    @Published private(set) var callAudioActive = false
+    @Published private(set) var speakerOn = false
+    @Published private(set) var contacts: [ContactEntry] = []
 
     // Pre-generated PIN so user can see it BEFORE Android connects.
     private var prePairingPIN: String?
@@ -50,12 +54,15 @@ final class DeviceManager: ObservableObject {
     private let buffer = BufferStore()
     private let notifMirror = NotificationMirror()
     private let smsCalls = SmsCallsClient()
+    private let callManager = CallManager()
+    private let contactStore = ContactStore()
 
     var settings = AppSettings.shared
 
     private init() {
         DeviceIdentity.shared.ensure()
         loadPeers()
+        callManager.onStateChange = { [weak self] call in self?.setActiveCall(call) }
         wireHandlers()
     }
 
@@ -228,8 +235,10 @@ private func handle(_ env: Envelope) {
         case .fileAck:         fileTransfer.receiveAck(env)
         case .fileDone:        fileTransfer.receiveDone(env)
         case .notificationMirror: notifMirror.present(env)
+        case .callEvent: callManager.receive(env, peerId: env.deviceId)
+        case .contactListResult: contactStore.receive(env)
         case .notificationAction, .smsList, .smsListResult, .smsReply,
-             .callEvent, .callAction, .error, .pairingHello, .pairingChallenge, .pairingDone:
+             .callAction, .contactList, .error, .pairingHello, .pairingChallenge, .pairingDone:
             Log.dbg("unhandled \(env.type.rawValue) on Mac side")
         }
     }
@@ -324,6 +333,14 @@ private func handle(_ env: Envelope) {
     }
 
     func sendClipboardNow() { clipboard.broadcastNow() }
+    func setContacts(_ entries: [ContactEntry]) { contacts = entries }
+    func setActiveCall(_ call: ActiveCall?) {
+        activeCall = call
+        if call == nil {
+            callAudioActive = false
+            speakerOn = false
+        }
+    }
 
     // MARK: - Pre-generated pairing PIN
 
@@ -340,10 +357,62 @@ private func handle(_ env: Envelope) {
     }
     func sendFile(_ url: URL, to peerId: String?) {
         fileTransfer.send(url: url, to: peerId) { [weak self] env, dest in
-            Task { @MainActor in if let d = dest { self?.sendTo(d, env: env) } else { self?.send(env) } } }
+            Task { @MainActor in if let d = dest { self?.sendTo(d, env: env) } else { self?.send(env) } }
         }
+    }
+
     func sendURL(_ s: String) {
         var p = Envelope.Payload(); p.url = s; p.ts = ISO8601DateFormatter().string(from: Date())
         send(.make(.urlOpen, deviceId: DeviceIdentity.shared.deviceId, payload: p))
+    }
+
+    // MARK: - Calls
+
+    private let callAudioPort: UInt16 = 47192
+
+    func answerActiveCall() {
+        guard let c = activeCall else { return }
+        callManager.answer(callId: c.id, peerId: c.peerId)
+    }
+    func declineActiveCall() {
+        guard let c = activeCall else { return }
+        callManager.decline(callId: c.id, peerId: c.peerId)
+    }
+    func endActiveCall() {
+        guard let c = activeCall else { return }
+        callManager.end(callId: c.id, peerId: c.peerId)
+    }
+    func toggleCallMute() {
+        guard let c = activeCall else { return }
+        callManager.toggleCallMute(callId: c.id, peerId: c.peerId, muted: c.muted)
+    }
+    func toggleSpeaker() {
+        guard let c = activeCall else { return }
+        callManager.toggleSpeaker(callId: c.id, peerId: c.peerId, on: !speakerOn)
+        speakerOn.toggle()
+    }
+    func dial(number: String) {
+        guard let peerId = pairedPeers.first?.deviceId else { return }
+        callManager.dial(number: number, peerId: peerId)
+        // Optimistically show dialing UI; Android will confirm with CallEvent.
+        activeCall = ActiveCall(id: UUID().uuidString, peerId: peerId,
+                                number: number, contactName: nil,
+                                state: .dialing, muted: false)
+    }
+    func requestContacts(query: String = "") {
+        guard let peerId = pairedPeers.first?.deviceId else { return }
+        contactStore.request(query: query, peerId: peerId)
+    }
+    func toggleCallAudioHandoff() {
+        guard let c = activeCall else { return }
+        if callAudioActive {
+            callManager.stopAudioHandoff(callId: c.id, peerId: c.peerId)
+            CallAudio.shared.stop()
+            callAudioActive = false
+        } else {
+            callManager.requestAudioHandoff(callId: c.id, peerId: c.peerId, audioPort: Int(callAudioPort))
+            CallAudio.shared.start(port: callAudioPort)
+            callAudioActive = true
+        }
     }
 }
