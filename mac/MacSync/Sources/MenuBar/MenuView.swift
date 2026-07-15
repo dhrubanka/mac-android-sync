@@ -33,7 +33,7 @@ struct MenuView: View {
             }
             footer
         }
-        .frame(width: 380, height: 420)
+        .frame(width: 400, height: 460)
         .background(.regularMaterial)
     }
 
@@ -161,7 +161,7 @@ struct MenuView: View {
                 TransferRowView(t: t)
             }
         } }
-        .frame(maxHeight: 140)
+        .frame(maxHeight: 220)
     }
 
     // MARK: Footer
@@ -184,16 +184,6 @@ struct MenuView: View {
         if !dm.pairedPeers.isEmpty { return .green }
         return .gray
     }
-    private func transferTint(_ t: TransferRecord) -> Color {
-        switch t.state { case .done: return .green; case .failed: return .red; case .declined: return .orange; default: return .blue }
-    }
-    private func progressLabel(_ t: TransferRecord) -> String {
-        if t.bytesTotal > 0 {
-            return String(format: "%.0f%% · %@", Double(t.bytesDone) / Double(max(t.bytesTotal, 1)) * 100,
-                          ByteCountFormatter.string(fromByteCount: t.bytesTotal, countStyle: .file))
-        }
-        return t.ts.formatted(date: .omitted, time: .shortened)
-    }
     private func pickFile() {
         let panel = NSOpenPanel()
         if panel.runModal() == .OK, let url = panel.url {
@@ -208,46 +198,80 @@ struct MenuView: View {
     }
 }
 
-// MARK: Transfer row with icon + open action
+    // MARK: Transfer row with icon + open action
 
 struct TransferRowView: View {
     let t: TransferRecord
     @State private var thumb: NSImage? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let img = thumb {
-                Image(nsImage: img)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 18, height: 18)
-                    .cornerRadius(3)
-            } else {
-                Image(systemName: transferIcon(t))
-                    .foregroundStyle(transferTint(t))
-                    .font(.caption)
-                    .frame(width: 18, height: 18)
-            }
-            VStack(alignment: .leading) {
-                Text(t.name).font(.caption).lineLimit(1)
-                Text(progressLabel(t)).font(.system(.caption2, design: .monospaced))
+        HStack(spacing: 10) {
+            // Icon or thumbnail
+            fileIcon
+                .frame(width: 32, height: 32)
+
+            // Info
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Text(metaLine)
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if t.bytesTotal > 0 && t.state != .done && t.state != .failed {
+                    ProgressView(value: Double(t.bytesDone), total: Double(max(t.bytesTotal, 1)))
+                        .controlSize(.mini)
+                        .frame(height: 4)
+                }
             }
-            Spacer()
-            Text(t.state.rawValue.capitalized).font(.caption2).foregroundStyle(.secondary)
+            .frame(minHeight: 32)
+
+            Spacer(minLength: 4)
+
+            // Status chip
+            StatusPill(state: t.state)
+
+            // Open button for completed files
             if canOpen {
                 Button {
                     openFile()
                 } label: {
-                    Image(systemName: "arrow.up.forward.app").font(.caption2)
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 10))
                 }
                 .buttonStyle(.borderless)
-                .controlSize(.small)
+                .controlSize(.mini)
                 .help("Open file")
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 2)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if canOpen { openFile() }
+        }
         .onAppear { generateThumbnail() }
+    }
+
+    @ViewBuilder
+    private var fileIcon: some View {
+        if let img = thumb {
+            Image(nsImage: img)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(iconColor.opacity(0.12))
+                    .frame(width: 28, height: 28)
+                Image(systemName: iconName)
+                    .font(.system(size: 13))
+                    .foregroundStyle(iconColor)
+            }
+        }
     }
 
     private var canOpen: Bool {
@@ -256,14 +280,13 @@ struct TransferRowView: View {
 
     private func openFile() {
         guard let path = t.localPath else { return }
-        let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.open(url)
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
     private func generateThumbnail() {
         guard let path = t.localPath else { return }
         let url = URL(fileURLWithPath: path)
-        let size = CGSize(width: 36, height: 36)
+        let size = CGSize(width: 56, height: 56)
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: scale, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, error in
@@ -273,25 +296,94 @@ struct TransferRowView: View {
         }
     }
 
-    private func transferIcon(_ t: TransferRecord) -> String {
+    private var metaLine: String {
+        var parts: [String] = []
+        switch t.kind {
+        case .fileIn:  parts.append("Received")
+        case .fileOut: parts.append("Sent")
+        case .clipboard: parts.append("Clipboard")
+        case .url: parts.append("URL")
+        case .notif: parts.append("Notification")
+        }
+        if t.bytesTotal > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: t.bytesTotal, countStyle: .file))
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        parts.append(formatter.localizedString(for: t.ts, relativeTo: Date()))
+        return parts.joined(separator: " · ")
+    }
+
+    private var iconName: String {
+        let ext = (t.name as NSString).pathExtension.lowercased()
         switch t.kind {
         case .clipboard: return "doc.on.clipboard"
-        case .fileIn: return "arrow.down.doc"
-        case .fileOut: return "arrow.up.doc"
         case .url: return "link"
         case .notif: return "bell.badge"
+        case .fileIn, .fileOut:
+            switch ext {
+            case "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "raw": return "photo"
+            case "mp4", "mov", "avi", "mkv", "webm": return "film"
+            case "mp3", "aac", "wav", "flac", "m4a", "ogg": return "music.note"
+            case "pdf": return "doc.text"
+            case "doc", "docx", "txt", "rtf", "md": return "doc.text.fill"
+            case "xls", "xlsx", "csv": return "tablecells"
+            case "zip", "rar", "7z", "tar", "gz": return "doc.zipper"
+            default: return t.kind == .fileIn ? "arrow.down.doc" : "arrow.up.doc"
+            }
         }
     }
 
-    private func transferTint(_ t: TransferRecord) -> Color {
-        switch t.state { case .done: return .green; case .failed: return .red; case .declined: return .orange; default: return .blue }
+    private var iconColor: Color {
+        let ext = (t.name as NSString).pathExtension.lowercased()
+        switch t.kind {
+        case .clipboard: return .indigo
+        case .url: return .blue
+        case .notif: return .orange
+        case .fileIn, .fileOut:
+            switch ext {
+            case "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "raw": return Color(red: 0.55, green: 0.36, blue: 0.96)
+            case "mp4", "mov", "avi", "mkv", "webm": return .red
+            case "mp3", "aac", "wav", "flac", "m4a", "ogg": return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case "pdf": return .red
+            case "doc", "docx", "txt", "rtf", "md": return Color(red: 0.23, green: 0.51, blue: 0.96)
+            case "xls", "xlsx", "csv": return Color(red: 0.06, green: 0.73, blue: 0.49)
+            case "zip", "rar", "7z", "tar", "gz": return Color(red: 0.96, green: 0.62, blue: 0.04)
+            default: return .gray
+            }
+        }
+    }
+}
+
+struct StatusPill: View {
+    let state: TransferRecord.State
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12))
+            .clipShape(Capsule())
     }
 
-    private func progressLabel(_ t: TransferRecord) -> String {
-        if t.bytesTotal > 0 {
-            return String(format: "%.0f%% · %@", Double(t.bytesDone) / Double(max(t.bytesTotal, 1)) * 100,
-                          ByteCountFormatter.string(fromByteCount: t.bytesTotal, countStyle: .file))
+    private var label: String {
+        switch state {
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .declined: return "Declined"
+        case .pending: return "Pending"
+        case .inProgress: return "In progress"
         }
-        return t.ts.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var color: Color {
+        switch state {
+        case .done: return .green
+        case .failed: return .red
+        case .declined: return .orange
+        default: return .blue
+        }
     }
 }

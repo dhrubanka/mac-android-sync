@@ -177,6 +177,7 @@ final class FileTransfer {
                     DeviceManager.shared.sendTo(dest, env: .make(.fileDone, deviceId: DeviceIdentity.shared.deviceId, payload: p))
                     if let rec = DeviceManager.shared.transfers.firstIndex(where: { $0.id == id }) {
                         DeviceManager.shared.transfers[rec].state = .done
+                        DeviceManager.shared.transfers[rec].localPath = ob.url.path
                     }
                 }
             }

@@ -137,4 +137,5 @@ object DeviceRouter {
 data class Transfer(val id: String = UUID.randomUUID().toString(), val kind: String,
                     val name: String, val total: Long = 0, val done: Long = 0,
                     val state: String = "pending", val peer: String? = null,
-                    val localPath: String? = null)
+                    val localPath: String? = null,
+                    val timestamp: Long = System.currentTimeMillis())

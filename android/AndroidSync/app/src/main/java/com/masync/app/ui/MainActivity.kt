@@ -9,11 +9,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -276,35 +280,197 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ActivityList(transfers: List<Transfer>) {
         if (transfers.isEmpty()) return
-        Text("Activity", style = MaterialTheme.typography.labelLarge)
-        Spacer(Modifier.height(4.dp))
-        LazyColumn {
-            items(transfers) { t ->
-                TransferRow(t)
+        Column {
+            Text("Activity", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(transfers) { t ->
+                    TransferCard(t)
+                }
             }
         }
     }
 
     @Composable
-    private fun TransferRow(t: Transfer) {
+    private fun TransferCard(t: Transfer) {
         val canOpen = t.state == "done" && t.localPath != null
-        val icon = transferIcon(t)
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        val containerColor = when (t.state) {
+            "failed" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+            "done" -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = containerColor),
+            onClick = { if (canOpen) openTransfer(t) }
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
-                 tint = when(t.state) { "done" -> MaterialTheme.colorScheme.primary; "failed" -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.outline })
-            Spacer(Modifier.width(8.dp))
-            Text(t.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Text(t.state, style = MaterialTheme.typography.labelSmall,
-                 color = when(t.state) { "done" -> MaterialTheme.colorScheme.primary; "failed" -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.outline })
-            if (canOpen) {
-                Spacer(Modifier.width(4.dp))
-                IconButton(onClick = { openTransfer(t) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = "Open file", modifier = Modifier.size(16.dp))
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // File type icon badge
+                FileTypeBadge(t)
+                Spacer(Modifier.width(12.dp))
+                // Info column
+                Column(Modifier.weight(1f)) {
+                    Text(t.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text(transferMeta(t), style = MaterialTheme.typography.labelSmall,
+                         color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                    if (t.state == "accepting" || t.state == "pending" || t.state == "inProgress") {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { if (t.total > 0) (t.done.toFloat() / t.total.toFloat()).coerceIn(0f, 1f) else 0f },
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            trackColor = MaterialTheme.colorScheme.surface,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                // Status chip
+                StatusChip(t)
+                if (canOpen) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.OpenInNew, contentDescription = "Open", modifier = Modifier.size(16.dp),
+                         tint = MaterialTheme.colorScheme.primary)
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun FileTypeBadge(t: Transfer) {
+        val isImage = isImageFile(t.name)
+        val thumb = rememberThumbnail(t.localPath, t.name)
+
+        Box(
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumb != null && isImage) {
+                androidx.compose.foundation.Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+            } else {
+                val (icon, bgColor) = fileTypeInfo(t)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = bgColor.copy(alpha = 0.15f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = bgColor)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun rememberThumbnail(localPath: String?, name: String): android.graphics.Bitmap? {
+        if (localPath == null || !isImageFile(name)) return null
+        var bitmap by remember(localPath) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        LaunchedEffect(localPath) {
+            bitmap = loadThumbnail(localPath)
+        }
+        return bitmap
+    }
+
+    private fun isImageFile(name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return listOf("jpg","jpeg","png","gif","webp","bmp","heic","raw").contains(ext)
+    }
+
+    private fun loadThumbnail(path: String): android.graphics.Bitmap? {
+        return try {
+            if (path.startsWith("content://")) {
+                val uri = android.net.Uri.parse(path)
+                android.media.ThumbnailUtils.extractThumbnail(
+                    android.provider.MediaStore.Images.Media.getBitmap(
+                        MasyncApp.instance.contentResolver, uri
+                    ),
+                    200, 200
+                )
+            } else {
+                android.media.ThumbnailUtils.extractThumbnail(
+                    android.graphics.BitmapFactory.decodeFile(path), 200, 200
+                )
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @Composable
+    private fun StatusChip(t: Transfer) {
+        val (label, color) = when (t.state) {
+            "done" -> "Sent" to MaterialTheme.colorScheme.primary
+            "failed" -> "Failed" to MaterialTheme.colorScheme.error
+            "accepting" -> "Receiving…" to MaterialTheme.colorScheme.tertiary
+            "pending" -> "Pending" to MaterialTheme.colorScheme.outline
+            "inProgress" -> "In progress" to MaterialTheme.colorScheme.tertiary
+            else -> t.state.replaceFirstChar { it.uppercase() } to MaterialTheme.colorScheme.outline
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = color.copy(alpha = 0.12f),
+            modifier = Modifier.heightIn(min = 24.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall,
+                 color = color, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+    }
+
+    private fun transferMeta(t: Transfer): String {
+        val parts = mutableListOf<String>()
+        // Direction
+        parts.add(when (t.kind) {
+            "fileIn" -> "Received"
+            "fileOut" -> "Sent"
+            "clipboard" -> "Clipboard"
+            else -> t.kind.replaceFirstChar { it.uppercase() }
+        })
+        // Size
+        if (t.total > 0) {
+            parts.add(android.text.format.Formatter.formatShortFileSize(this, t.total))
+        }
+        // Time
+        val elapsed = System.currentTimeMillis() - t.timestamp
+        val timeStr = when {
+            elapsed < 60_000 -> "Just now"
+            elapsed < 3_600_000 -> "${elapsed / 60_000}m ago"
+            elapsed < 86_400_000 -> "${elapsed / 3_600_000}h ago"
+            else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(t.timestamp))
+        }
+        parts.add(timeStr)
+        return parts.joinToString(" · ")
+    }
+
+    private fun fileTypeInfo(t: Transfer): Pair<androidx.compose.ui.graphics.vector.ImageVector, androidx.compose.ui.graphics.Color> {
+        val ext = t.name.substringAfterLast('.', "").lowercase()
+        return when {
+            t.kind == "clipboard" -> Icons.Filled.ContentPaste to androidx.compose.ui.graphics.Color(0xFF6366F1)
+            listOf("jpg","jpeg","png","gif","webp","bmp","heic","raw").contains(ext) ->
+                Icons.Filled.Image to androidx.compose.ui.graphics.Color(0xFF8B5CF6)
+            listOf("mp4","mov","avi","mkv","webm").contains(ext) ->
+                Icons.Filled.VideoFile to androidx.compose.ui.graphics.Color(0xFFEF4444)
+            listOf("mp3","aac","wav","flac","m4a","ogg").contains(ext) ->
+                Icons.Filled.AudioFile to androidx.compose.ui.graphics.Color(0xFFF59E0B)
+            listOf("pdf").contains(ext) ->
+                Icons.Filled.PictureAsPdf to androidx.compose.ui.graphics.Color(0xFFEF4444)
+            listOf("doc","docx","txt","rtf","md").contains(ext) ->
+                Icons.Filled.Description to androidx.compose.ui.graphics.Color(0xFF3B82F6)
+            listOf("xls","xlsx","csv").contains(ext) ->
+                Icons.Filled.TableChart to androidx.compose.ui.graphics.Color(0xFF10B981)
+            listOf("zip","rar","7z","tar","gz").contains(ext) ->
+                Icons.Filled.FolderZip to androidx.compose.ui.graphics.Color(0xFFF59E0B)
+            else -> Icons.Filled.InsertDriveFile to androidx.compose.ui.graphics.Color(0xFF9CA3AF)
         }
     }
 
@@ -331,17 +497,5 @@ class MainActivity : ComponentActivity() {
     private fun getMimeFromName(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-    }
-
-    private fun transferIcon(t: Transfer): androidx.compose.ui.graphics.vector.ImageVector {
-        val ext = t.name.substringAfterLast('.', "").lowercase()
-        return when {
-            t.kind == "clipboard" -> Icons.Filled.ContentPaste
-            listOf("jpg","jpeg","png","gif","webp","bmp").contains(ext) -> Icons.Filled.Image
-            listOf("mp4","mov","avi","mkv").contains(ext) -> Icons.Filled.VideoFile
-            listOf("mp3","aac","wav","flac").contains(ext) -> Icons.Filled.AudioFile
-            listOf("pdf").contains(ext) -> Icons.Filled.PictureAsPdf
-            else -> Icons.Filled.InsertDriveFile
-        }
     }
 }

@@ -22,9 +22,10 @@ import java.util.UUID
 object FileTransfer {
     private val chunkSize = 512 * 1024
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inbound = HashMap<String, ArrayList<ByteArray?>>()
+    private val inbound = HashMap<String, InboundState>()
     private val outbound = HashMap<String, OutboundState>()
 
+    private data class InboundState(val offer: Envelope, val chunks: ArrayList<ByteArray?>)
     private data class OutboundState(val uri: Uri, val offer: Envelope, val totalChunks: Int)
 
     private fun queryDisplayName(cr: ContentResolver, uri: Uri): String? {
@@ -102,19 +103,22 @@ object FileTransfer {
         val idx = env.payload.chunkIndex ?: return
         val b64 = env.payload.dataB64 ?: return
         val bytes = Base64.decode(b64, Base64.NO_WRAP)
-        val list = inbound.getOrPut(id) { ArrayList() }
+        val state = inbound.getOrPut(id) { InboundState(env, ArrayList()) }
+        val list = state.chunks
         while (list.size <= idx) list.add(null)
         list[idx] = bytes
         val p = Payload(fileId = id, chunkIndex = idx)
         DeviceRouter.send(Envelope.make(Envelope.FILE_ACK, MasyncApp.identity.deviceId, payload = p))
-        if (list.size == env.payload.totalChunks && list.all { it != null }) {
-            assemble(id, env)
+        val totalChunks = state.offer.payload.totalChunks ?: return
+        if (list.size >= totalChunks && list.all { it != null }) {
+            assemble(id, state.offer)
         }
     }
 
     private fun assemble(id: String, offerEnv: Envelope) {
         scope.launch {
-            val pieces = inbound[id] ?: return@launch
+            val state = inbound[id] ?: return@launch
+            val pieces = state.chunks
             val name = offerEnv.payload.name ?: id
             val mime = offerEnv.payload.mime ?: "application/octet-stream"
             val cr = MasyncApp.instance.contentResolver
@@ -166,7 +170,7 @@ object FileTransfer {
     fun receiveOffer(env: Envelope) {
         scope.launch {
             val id = env.payload.fileId ?: return@launch
-            inbound[id] = ArrayList()
+            inbound[id] = InboundState(offer = env, chunks = ArrayList())
             DeviceRouter.transfers.value = DeviceRouter.transfers.value +
                 Transfer(id = id, kind = "fileIn", name = env.payload.name ?: id, total = env.payload.sizeBytes ?: 0,
                          state = "accepting")
@@ -177,9 +181,12 @@ object FileTransfer {
 
     fun receiveDone(env: Envelope) {
         val id = env.payload.fileId ?: return
-        inbound.remove(id); outbound.remove(id)
+        outbound.remove(id)
+        // Only update state if assembly hasn't already done so; inbound cleanup is handled by assemble().
         DeviceRouter.transfers.value = DeviceRouter.transfers.value.map {
-            if (it.id == id) it.copy(state = if (env.payload.ok == true) "done" else "failed") else it
+            if (it.id == id && it.state != "done") {
+                it.copy(state = if (env.payload.ok == true) "done" else "failed")
+            } else it
         }
     }
 }
